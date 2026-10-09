@@ -138,9 +138,26 @@ def derive_ops(rec: dict, doc: dict) -> list[dict]:
     kind = rec.get("kind")
     ops: list[dict] = []
     if kind == "claim":
-        cid = rec["id"]
-        ops.append({"op": "add", "path": "/claims/" + escape_pointer(cid),
-                    "value": claim_view(rec)})
+        cid = rec["id"]  # KeyError -> caught by replay(), recorded in _meta
+        base = "/claims/" + escape_pointer(cid)
+        try:
+            existing = resolve(doc, base)
+        except KeyError:
+            existing = None
+        if existing is None:
+            ops.append({"op": "add", "path": base, "value": claim_view(rec)})
+            return ops
+        # Late claim after orphan assertions: a stub view already exists.
+        # Merge instead of clobbering — preserve accumulated evidence
+        # (assertions/verifications/targets). First observation wins for
+        # first_observed_at; the new record's observed_at is the latest.
+        merged = claim_view(rec)
+        for k in ("assertions", "verifications", "probe_targets",
+                  "last_evidence", "last_verification"):
+            merged[k] = existing.get(k, merged[k])
+        if existing.get("first_observed_at"):
+            merged["first_observed_at"] = existing["first_observed_at"]
+        ops.append({"op": "replace", "path": base, "value": merged})
         return ops
     if kind in ("assertion", "verification"):
         cid = rec.get("claim_id")
@@ -188,31 +205,65 @@ def fresh_doc() -> dict:
     return {"schema": SCHEMA, "claims": {}, "_meta": {}}
 
 
-def read_ledger(path: str) -> list[dict]:
-    records = []
+class _TornTail(ValueError):
+    """Last non-empty line failed to parse: a concurrent append likely
+    tore it. Retrying the read almost always heals it."""
+
+
+def _read_ledger_once(path: str) -> list[dict]:
     with open(path, "r", encoding="utf-8") as f:
-        for ln, line in enumerate(f, 1):
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                records.append(json.loads(line))
-            except json.JSONDecodeError as e:
-                raise ValueError(f"{path}:{ln}: bad JSON: {e}") from e
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_SH)
+            raw = f.read().splitlines()
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    records = []
+    lines = [(ln, line.strip()) for ln, line in enumerate(raw, 1)]
+    nonempty = [(ln, line) for ln, line in lines if line]
+    for idx, (ln, line) in enumerate(nonempty):
+        try:
+            records.append(json.loads(line))
+        except json.JSONDecodeError as e:
+            if idx == len(nonempty) - 1:
+                raise _TornTail(f"{path}:{ln}: torn tail: {e}") from e
+            raise ValueError(f"{path}:{ln}: bad JSON: {e}") from e
     return records
+
+
+def read_ledger(path: str, retries: int = 3) -> list[dict]:
+    """Read ledger records. Tolerates a torn tail from a concurrent
+    non-locking writer: retries a few times, then fails closed."""
+    last: ValueError | None = None
+    for _ in range(retries):
+        try:
+            return _read_ledger_once(path)
+        except _TornTail as e:
+            last = e
+            time.sleep(0.05)
+    assert last is not None
+    raise last
 
 
 def replay(records: list[dict], now: str | None = None) -> tuple[dict, list[list[dict]]]:
     """Fold records into a state doc via derived RFC 6902 ops.
 
     Returns (doc, patch_log) where patch_log[i] is the op list derived
-    from records[i].
+    from records[i]. A malformed record no longer kills the whole replay:
+    it is skipped and reported in _meta.errors (the ledger stays
+    authoritative; the projection is the lossy live-query layer).
     """
     doc = fresh_doc()
     patch_log: list[list[dict]] = []
-    for rec in records:
-        ops = derive_ops(rec, doc)
-        apply_patch(doc, ops)
+    errors: list[dict] = []
+    for i, rec in enumerate(records):
+        try:
+            ops = derive_ops(rec, doc)
+            apply_patch(doc, ops)
+        except Exception as e:  # noqa: BLE001 — per-record isolation
+            errors.append({"record": i,
+                           "id": rec.get("id") or rec.get("claim_id"),
+                           "error": f"{type(e).__name__}: {e}"})
+            ops = []
         patch_log.append(ops)
     tip = records[-1].get("hash") if records else None
     doc["_meta"] = {
@@ -220,6 +271,7 @@ def replay(records: list[dict], now: str | None = None) -> tuple[dict, list[list
         "ledger_records": len(records),
         "built_at": now or utcnow(),
         "builder": BUILDER,
+        "errors": errors,
     }
     return doc, patch_log
 

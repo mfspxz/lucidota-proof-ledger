@@ -88,6 +88,57 @@ class TestDerivation(unittest.TestCase):
         finally:
             shutil.rmtree(d)
 
+    def test_late_claim_preserves_stub_evidence(self):
+        # Orphan assertion creates a stub; the real claim arriving later
+        # must merge, not clobber the accumulated evidence.
+        d = tempfile.mkdtemp()
+        try:
+            lp = os.path.join(d, "ledger.jsonl")
+            recs = [
+                {"kind": "assertion", "claim_id": "late", "state": "proven",
+                 "evidence": "e1", "observed_at": NOW, "hash": "h1"},
+                {"kind": "claim", "id": "late", "subject": "s", "text": "t",
+                 "actor": "a", "observed_at": NOW, "hash": "h2"},
+            ]
+            with open(lp, "w") as f:
+                for r in recs:
+                    f.write(json.dumps(r) + "\n")
+            doc, log = P.replay(P.read_ledger(lp), now=NOW)
+            v = doc["claims"]["late"]
+            self.assertFalse(v["stub"])
+            self.assertEqual(v["assertions"], 1)
+            self.assertEqual(v["last_evidence"], "e1")
+            self.assertEqual(v["state"], "claimed")
+            # the late claim merged via replace, not a blind add
+            self.assertEqual(log[1][0]["op"], "replace")
+            self.assertEqual(doc["_meta"]["errors"], [])
+        finally:
+            shutil.rmtree(d)
+
+    def test_malformed_record_isolated(self):
+        # A record missing its id must not kill the whole replay.
+        d = tempfile.mkdtemp()
+        try:
+            lp = os.path.join(d, "ledger.jsonl")
+            recs = [
+                {"kind": "claim", "subject": "no-id", "hash": "h0"},
+                {"kind": "claim", "id": "c1", "subject": "s",
+                 "observed_at": NOW, "hash": "h1"},
+            ]
+            with open(lp, "w") as f:
+                for r in recs:
+                    f.write(json.dumps(r) + "\n")
+            doc, log = P.replay(P.read_ledger(lp), now=NOW)
+            self.assertIn("c1", doc["claims"])
+            self.assertEqual(len(log), 2)
+            self.assertEqual(log[0], [])
+            errs = doc["_meta"]["errors"]
+            self.assertEqual(len(errs), 1)
+            self.assertEqual(errs[0]["record"], 0)
+            self.assertIn("KeyError", errs[0]["error"])
+        finally:
+            shutil.rmtree(d)
+
     def test_pointer_escaping(self):
         d = tempfile.mkdtemp()
         try:

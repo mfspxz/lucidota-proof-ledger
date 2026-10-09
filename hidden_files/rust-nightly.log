@@ -33,3 +33,37 @@ indy-reads/cf-pages/worker.js
 indy-reads/cf-pages/deploy.py
 indy-reads/tools/secret-scrub.py
 === done ===
+=== rust-nightly 2026-10-09T04:55:35Z ===
+    Finished `release` profile [optimized] target(s) in 1m 25s
+pl: rebuilt
+=== TOTAL: 33 agree, 0 diverge ===
+cjson-pin PASS: canon==pl on 33 strict cases (+0 known-pending XIMPL-2); python==pl byte-identical on 18 parity vectors
+test result: ok. 168 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.47s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+indy-reads: rust=12775 js=3010 py=769 rust_pct=77%
+exchange: rust=0 js=3007 py=5229 rust_pct=0%
+proof-ledger: rust=7157 js=0 py=1202 rust_pct=85%
+--- drift (non-Rust touched <24h):
+indy-reads/web/voice.js
+indy-reads/web/governor-wasm-loader.js
+indy-reads/web/shadow-input-builder.js
+indy-reads/vercel-loop.py
+indy-reads/api/turn.js
+indy-reads/api/receipts.js
+indy-reads/api/mcp.js
+indy-reads/cf-pages/functions/api/mcp.js
+indy-reads/cf-pages/functions/api/health.js
+indy-reads/cf-pages/functions/api/tts.js
+indy-reads/cf-pages/functions/api/receipts.js
+indy-reads/cf-pages/kv-upload.py
+indy-reads/cf-pages/assemble-worker.py
+indy-reads/cf-pages/worker.js
+indy-reads/cf-pages/deploy.py
+indy-reads/tools/secret-scrub.py
+exchange/worker.js
+exchange/envelope.js
+proof-ledger/rs/ci/cjson-pin.py
+proof-ledger/probes/cron_firing.py
+=== done ===

@@ -83,11 +83,11 @@ canonicalization. The contract both impls MUST satisfy:
 - **UTF-8, raw.** Non-ASCII codepoints are emitted as UTF-8 bytes, NOT
   `\uXXXX`-escaped. This matches JCS (RFC 8785) and the Rust reference
   (`serde_json::to_string`). The Python port (`compute/envelope.py`)
-  currently uses `json.dumps` with `ensure_ascii=True` — **defect XIMPL-1
-  (HIGH, OPEN)**: for any non-ASCII payload the port's `payload_hash` /
-  `sig` / `seal` differ from the reference, and a port-sealed envelope
-  FAILS `verify` under the reference impl. Fix queued against the port
-  (one line: `ensure_ascii=False`); the envelope/spec do not move.
+  previously used `json.dumps` with `ensure_ascii=True` — **defect XIMPL-1
+  (HIGH, CLOSED 2026-10-08, wave-26 pl-ximpl-1)**: for any non-ASCII payload
+  the port's `payload_hash` / `sig` / `seal` differed from the reference.
+  Fixed: `ensure_ascii=False` in both `compute/envelope.py` and
+  `compute/integrity.py::_canonical`; differential 0/19 divergences.
 - **Keys sorted** (codepoint/byte order — identical for valid UTF-8),
   **compact separators** (`,` `:`), no insignificant whitespace.
 - **No floats, ever.** Both impls reject f64 anywhere in the envelope.

@@ -106,9 +106,9 @@ Equivalence: parsed-`Value` equality modulo `_meta.builder`
 `_meta.built_at`. Byte-identical output is not required and not asserted.
 
 Hardening beyond the Python reference (documented, not a redesign):
-- Empty ledger: Python's CLI crashes (`None[:12]`); Rust prints an empty tip.
-- Tail record without `"hash"`: Python's CLI crashes (`None[:12]`);
-  Rust records a null tip and continues.
+- Empty ledger: Rust prints an empty tip (Python matched this behavior wave-38).
+- Tail record without `"hash"`: Rust records a null tip and continues
+  (Python matched this behavior wave-38 — was a `None[:12]` TypeError).
 - A projection doc whose `schema` is not `1` is refused (exit 4).
 - On wasm32, `pl project` fails honestly (exit 2): the projection is a
   host-side read layer requiring the filesystem and `flock(2).

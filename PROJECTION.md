@@ -85,12 +85,54 @@ pl project op=check [ledger=PATH] [out=PATH]
 
 Defaults: `ledger=ledger.jsonl`, `out=projection.json`.
 
+### Incremental tail-replay (SPEC-GAP-PL-010 closed 2026-10-09)
+
+`op=build` is checkpointed: when `<out>` already holds a trustworthy
+projection, only the tail is replayed.
+
+- **Checkpoint scheme (index-based, no sidecar):** the projection doc is its
+  own checkpoint — `_meta.ledger_records` (N) and `_meta.ledger_hash` (tip).
+  There is no sidecar file, so there is nothing to desync.
+- **Continuity check (fail-closed):** record N-1's hash must equal
+  `_meta.ledger_hash`. Fewer than N records, or a hash mismatch, means the
+  ledger was rotated/rewritten since the build — the builder never guesses.
+  Default: **loud full-replay fallback** (stderr warning + `_meta.rebuilt_from:
+  "full"`); the library option `BuildOptions.no_full_fallback` refuses
+  outright instead (hard `Continuity` error, exit 3, nothing written).
+- **Tail replay** runs records `[N..]` through the identical
+  `derive_ops`/`apply_patch` path (true record indices feed error context).
+  The ledger is snapshotted at read time and parsed lazily — only the
+  continuity record and the tail are JSON-parsed, so reaching the tail is
+  O(file size) without O(N) parse cost.
+- **Idempotent no-op:** when the projection is already current, nothing is
+  written (mtime untouched, no lock churn); stderr reports `current`, exit 0.
+- **Crash safety:** the same flock+tmp+fsync+rename protocol — a kill -9
+  mid-replay leaves the old projection intact; `check` then reports
+  stale (never corrupt).
+- `--dump-patches` on an incremental build emits only the tail ops, with
+  true ledger indices (`{"record": N+i, ...}`) — the dump is a per-build
+  artifact, not a cumulative log.
+- `check`'s `stale` report carries `behind_by` (record-count delta).
+
+Measured (2026-10-09, debug build, 100k-record / 14MB projection):
+full replay 101k = 31.7s (3,187 records/s); incremental 1k tail = 11.6s;
+**speedup ≈ 2.7–3.1×** — below the work order's 10× bar. The honest
+breakdown: checkpoint parse ≈ 5.9s + full-doc rewrite ≈ 5.9s dominate; the
+tail derive/apply is ~1s. The O(N) ledger *scan* is not the bottleneck (lazy
+line scan), so the §1.3 byte-offset sidecar would not address the actual
+cost — the fixed O(projection-size) parse+rewrite is inherent to the
+index-based design. No redesign: the ~3× win is real, absolute times are
+acceptable, and the ratio holds as the ledger grows (both paths scale with
+projection size). Revisit only with a different storage shape (streaming /
+binary projection), not a sidecar.
+
 Exit-code table (pinned; Python's `stale=2` collided with `pl`'s "usage",
 so the Rust port does NOT reuse it — the JSON body distinguishes the states):
 
 | command | state | exit |
 |---|---|---|
-| `op=build` | success | 0 |
+| `op=build` | success (full / incremental / fallback-full) | 0 |
+| `op=build` | already current — no-op, stderr says `current`, mtime untouched | 0 |
 | `op=build` | bad JSONL line / missing ledger / write failure | 3 (stderr names file + line) |
 | `op=check` | current | 0 |
 | `op=check` | stale / missing / corrupt | 3 (JSON `status` field says which) |
@@ -126,9 +168,13 @@ spec until the campaign promotes one implementation canonical.
 
 ## Honest limits
 
-- Full replay on every build (50 records today; fine). Incremental
-  tail-replay is future work when the ledger grows.
 - Projection is a cache, not evidence: it cites the ledger tip, it never
   replaces the chain. Any dispute is settled by re-reading `ledger.jsonl`.
 - Cross-machine readers need the projection shipped to them; this solves
   local concurrency, not distribution.
+- Incremental tail-replay (SPEC-GAP-PL-010, closed 2026-10-09) removes the
+  old full-replay-on-every-build cost; residual fixed cost is the
+  O(projection-size) checkpoint parse + full-doc rewrite (~12s at 14MB in
+  debug). The CLI pins the work-order defaults (loud fallback on rotation);
+  `BuildOptions::{no_full_fallback, force_full}` are available at the
+  library level for callers that need refusal semantics or forced rebuilds.

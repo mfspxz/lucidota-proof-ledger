@@ -64,7 +64,7 @@ JSON Pointer escaping per RFC 6901: `~` → `~0`, `/` → `~1`.
 
 Readers that need freshness call `check` before trusting the doc.
 
-### CLI
+### CLI (Python reference)
 
 ```
 python3 projection.py build [--ledger L] [--out O] [--dump-patches P]
@@ -73,6 +73,46 @@ python3 projection.py check [--ledger L] [--out O]     # 0 current / 2 stale / 3
 
 Defaults: `--ledger ledger.jsonl`, `--out projection.json` (same dir as ledger).
 
+### CLI (Rust port — `pl project`, SPEC-GAP-PL-009 closed 2026-10-09)
+
+The Rust port follows the `pl` binary's house style (k=v flags, hand-rolled
+parser — no clap), which deliberately diverges from Python's `--ledger/--out`:
+
+```
+pl project op=build [ledger=PATH] [out=PATH] [dump_patches=PATH]
+pl project op=check [ledger=PATH] [out=PATH]
+```
+
+Defaults: `ledger=ledger.jsonl`, `out=projection.json`.
+
+Exit-code table (pinned; Python's `stale=2` collided with `pl`'s "usage",
+so the Rust port does NOT reuse it — the JSON body distinguishes the states):
+
+| command | state | exit |
+|---|---|---|
+| `op=build` | success | 0 |
+| `op=build` | bad JSONL line / missing ledger / write failure | 3 (stderr names file + line) |
+| `op=check` | current | 0 |
+| `op=check` | stale / missing / corrupt | 3 (JSON `status` field says which) |
+| `op=check` | schema not understood | 4 |
+| `op=<anything else>` / missing `op=` | usage | 2 |
+
+`check` prints the same JSON report keys as Python (`status`,
+`ledger_hash`, `ledger_records`, `projection_hash`, `projection_records`,
+plus `projection`/`error` where applicable).
+
+Equivalence: parsed-`Value` equality modulo `_meta.builder`
+(`"pl project vX"` vs `"projection.py v1"` — must differ) and
+`_meta.built_at`. Byte-identical output is not required and not asserted.
+
+Hardening beyond the Python reference (documented, not a redesign):
+- Empty ledger: Python's CLI crashes (`None[:12]`); Rust prints an empty tip.
+- Tail record without `"hash"`: Python's CLI crashes (`None[:12]`);
+  Rust records a null tip and continues.
+- A projection doc whose `schema` is not `1` is refused (exit 4).
+- On wasm32, `pl project` fails honestly (exit 2): the projection is a
+  host-side read layer requiring the filesystem and `flock(2).
+
 ## Language choice (documented reason for Python first cut)
 
 Rust-first is the standing order, and the `pl` binary owns the ledger's
@@ -80,8 +120,9 @@ write path. This projection is a **derived read layer**: JSON Patch folding,
 stdlib file locking, and CLI plumbing. Python is the ledger's reference
 implementation language (`pl.py.v0`), so the first cut in Python validates
 the derivation rules, state schema, and staleness semantics with the least
-moving parts. Port to the Rust `pl` binary as a `pl project` subcommand once
-the schema stabilizes — recorded as a next gap, not dropped.
+moving parts. The Rust port landed 2026-10-09 as a `pl project` subcommand
+(`rs/src/projection.rs`, SPEC-GAP-PL-009); the Python reference stays the
+spec until the campaign promotes one implementation canonical.
 
 ## Honest limits
 

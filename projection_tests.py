@@ -102,8 +102,15 @@ class TestDerivation(unittest.TestCase):
             shutil.rmtree(d)
 
     def test_real_ledger_shape(self):
-        doc, _ = P.replay(P.read_ledger(REAL_LEDGER), now=NOW)
-        self.assertEqual(len(doc["claims"]), 17)
+        records = P.read_ledger(REAL_LEDGER)
+        doc, _ = P.replay(records, now=NOW)
+        # The ledger is live (lanes append claims); derive the expected
+        # claim count from the ledger itself, not a hardcoded number.
+        # Assertions/verifications may reference not-yet-claimed ids, which
+        # replay as stubs, so count the union of claim ids and references.
+        expected = {r["id"] for r in records if r.get("kind") == "claim"}
+        expected |= {r["claim_id"] for r in records if r.get("claim_id")}
+        self.assertEqual(len(doc["claims"]), len(expected))
         states = {c["state"] for c in doc["claims"].values()}
         self.assertTrue(states <= {"claimed", "implemented", "deployed", "proven"})
         # every claim view is complete
@@ -163,7 +170,7 @@ class TestStaleness(unittest.TestCase):
                 f.write(json.dumps({"kind": "claim", "id": "c9",
                                     "hash": "hx"}) + "\n")
             r = run("check", "--ledger", lp, "--out", op)
-            self.assertEqual(r.returncode, 2)  # stale
+            self.assertEqual(r.returncode, 3)  # stale (matches Rust oracle)
         finally:
             shutil.rmtree(d)
 
@@ -177,7 +184,7 @@ def _writer(args):
 
 
 def _reader(args):
-    ledger_path, out_path, n, tip_hash = args
+    ledger_path, out_path, n, tip_hash, n_claims = args
     bad = 0
     seen = set()
     for _ in range(n):
@@ -191,7 +198,7 @@ def _reader(args):
         try:
             assert doc["schema"] == 1
             assert doc["_meta"]["ledger_hash"] == tip_hash
-            assert len(doc["claims"]) == 17
+            assert len(doc["claims"]) == n_claims
             seen.add(doc["_meta"]["built_at"])
         except (KeyError, AssertionError):
             bad += 1  # torn or inconsistent doc
@@ -209,6 +216,9 @@ class TestConcurrency(unittest.TestCase):
             # seed one complete build so readers never race a missing file:
             # from here on, every read must see a complete document.
             P.build(lp, op, now="seed-build")
+            # The ledger is live (lanes append claims); derive the expected
+            # claim count from the seed build, not a hardcoded number.
+            n_claims = len(P.read_projection(op)["claims"])
             n_writers, n_readers = 4, 4
             builds_each, reads_each = 30, 150
             with mp.get_context("fork").Pool(n_writers + n_readers) as pool:
@@ -216,7 +226,7 @@ class TestConcurrency(unittest.TestCase):
                                    [(lp, op, builds_each, i)
                                     for i in range(n_writers)])
                 r = pool.map_async(_reader,
-                                   [(lp, op, reads_each, tip_hash)
+                                   [(lp, op, reads_each, tip_hash, n_claims)
                                     for _ in range(n_readers)])
                 wres = w.get(timeout=300)
                 rres = r.get(timeout=300)

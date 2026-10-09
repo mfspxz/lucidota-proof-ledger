@@ -29,6 +29,37 @@ wrapped:
 | `prev_hash` | previous envelope's `seal`, or `"GENESIS"` |
 | `seal` | sha256 over canonical envelope minus `seal` |
 
+## Status vocabulary (decided 2026-10-08)
+
+The three states are **disjoint** (Principle of Ontological Distinction):
+the differentia is always an *observable condition of the receipt*,
+never the guest's success or failure. Outcome lives in the payload;
+`status` describes the receipt's own standing.
+
+- `claimed` =def. a receipt whose chain is open but which carries no
+  terminal observation. Necessary and sufficient: chain opened ∧
+  terminal observation absent. Intent or attempt recorded; outcome
+  unknown. Covers infrastructure errors that pre-empt a terminal state.
+- `established` =def. a receipt carrying a terminal observation with
+  intact chain linkage. Necessary and sufficient: terminal observation
+  present ∧ chain verifies. The guest's exit code is **orthogonal** — a
+  failed guest is still an established receipt, because what was
+  established is the *observation*, not the success.
+- `authorized` =def. a receipt the sealing authority has endorsed
+  (endorsement axis; existing third state, semantics unchanged).
+
+RCPT-009 resolution: the daemon was right to mark a completed-but-
+guest-failed execution `established`. The benchmark corpus expectation
+was the error (it read "established" as "succeeded"), and is corrected
+in `files/CORPUS-SPEC-CORRECTIONS-2026-10-08.md` §4 — not the daemon.
+All receipts ever minted remain valid under these definitions
+(monotonic extendibility: no migration, no re-sealing).
+
+Evaluator guidance (binary checks before semantic scoring): determine
+status from structure first — chain verifies? terminal observation
+present? — then score what the guest did from the payload's outcome
+fields. Never infer status from outcome.
+
 `sig` is the authority signature layer (implemented 2026-10-08, wave-2 —
 closes RT-2026-10-08-ENV-1). Format: `"HS256:<hex>"` — HMAC-SHA256 over the
 canonical envelope minus `seal` and minus `sig`, keyed by the authority key.
@@ -123,7 +154,11 @@ canonicalization. The contract both impls MUST satisfy:
       rejected both ways). Pre-adoption executions (17 records) have no
       envelopes — reported honestly by `ledger.envelope_coverage()`, not
       backfilled.
-- [ ] Exchange worker (JS) — verify envelopes at ingest boundary
+- [x] Exchange worker (JS) — verify envelopes at ingest boundary
+      (implemented 2026-10-09, wave-32, exchange@3a9ef2b: `envelope.js` JS port
+      of the verify path + `requireEnvelope` on POST /v1/complete, /v1/observe,
+      /v1/ballots, fail-closed with `envelope_rejections` audit; 71 local
+      checks green. LOCAL-ONLY — live-D1 apply/deploy is CF-gated.)
 - [ ] AdhKey authority receipts — wrap before transport
 
 New code MUST NOT invent a second envelope. Extend this one.

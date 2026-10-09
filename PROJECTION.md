@@ -59,7 +59,7 @@ JSON Pointer escaping per RFC 6901: `~` → `~0`, `/` → `~1`.
 `check` compares it against the current ledger tip:
 
 - equal → `current` (exit 0)
-- differ → `stale` (exit 2), reports both hashes and record counts
+- differ → `stale` (exit 3), reports both hashes and record counts
 - projection missing → exit 3
 
 Readers that need freshness call `check` before trusting the doc.
@@ -68,7 +68,7 @@ Readers that need freshness call `check` before trusting the doc.
 
 ```
 python3 projection.py build [--ledger L] [--out O] [--dump-patches P]
-python3 projection.py check [--ledger L] [--out O]     # 0 current / 2 stale / 3 missing
+python3 projection.py check [--ledger L] [--out O]     # 0 current / 3 stale / 3 missing
 ```
 
 Defaults: `--ledger ledger.jsonl`, `--out projection.json` (same dir as ledger).
@@ -126,8 +126,8 @@ acceptable, and the ratio holds as the ledger grows (both paths scale with
 projection size). Revisit only with a different storage shape (streaming /
 binary projection), not a sidecar.
 
-Exit-code table (pinned; Python's `stale=2` collided with `pl`'s "usage",
-so the Rust port does NOT reuse it — the JSON body distinguishes the states):
+Exit-code table (pinned; wave-39 aligned Python's `stale` to the Rust
+oracle — both now exit 3, and the JSON body distinguishes the states):
 
 | command | state | exit |
 |---|---|---|

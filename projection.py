@@ -5,7 +5,7 @@ Replays ledger.jsonl into a compact state document by deriving JSON Patch
 (RFC 6902) operations from each record and applying them in order.
 
     python3 projection.py build [--ledger L] [--out O] [--dump-patches P]
-    python3 projection.py check [--ledger L] [--out O]   # 0 current / 2 stale / 3 missing
+    python3 projection.py check [--ledger L] [--out O]   # 0 current / 3 stale / 3 missing
 
 The ledger stays append-only and authoritative; this is the live-query layer.
 Writers take flock(2) and write atomically (temp + fsync + rename); readers
@@ -320,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "check":
         res = check(args.ledger, args.out)
         print(json.dumps(res, indent=1))
-        return {"current": 0, "stale": 2, "missing": 3, "corrupt": 3}[res["status"]]
+        return {"current": 0, "stale": 3, "missing": 3, "corrupt": 3}[res["status"]]
     return 1
 
 

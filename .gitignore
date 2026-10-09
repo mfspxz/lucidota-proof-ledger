@@ -5,3 +5,7 @@ projection.json
 projection.json.lock
 *.tmp.*
 rs/
+target/
+node_modules/
+.venv/
+state/

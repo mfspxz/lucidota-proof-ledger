@@ -9,6 +9,12 @@ mkdir -p ~/workspace/proof-ledger/hidden_files
 echo "=== rust-nightly $(date -u +%FT%TZ) ==="
 # 1. rebuild pl
 cd ~/workspace/proof-ledger/rs && cargo build --release 2>&1 | tail -1 && cp -f target/release/pl ~/workspace/proof-ledger/pl && echo "pl: rebuilt"
+# 1b. canonical-JSON pin (ADR-CANON-JSON-CONSOLIDATION option C):
+# fails loudly on ANY byte-level divergence among canon::cjson, pl::canon,
+# and compute/envelope.py::canonical. u64-beyond-i64 is a KNOWN-PENDING
+# XIMPL-2 contract divergence (see ci/cjson-pin.py), not a failure.
+export TMPDIR="${TMPDIR:-$HOME/workspace/scratch/tmp}"
+python3 ~/workspace/proof-ledger/rs/ci/cjson-pin.py 2>&1 | tail -3
 # 2. indy-reads compiles + tests green
 cd ~/workspace/indy-reads && cargo test 2>&1 | grep -E "^test result" | head -4
 # 3. coverage audit

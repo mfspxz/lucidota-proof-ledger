@@ -11,8 +11,9 @@ echo "=== rust-nightly $(date -u +%FT%TZ) ==="
 cd ~/workspace/proof-ledger/rs && cargo build --release 2>&1 | tail -1 && cp -f target/release/pl ~/workspace/proof-ledger/pl && echo "pl: rebuilt"
 # 1b. canonical-JSON pin (ADR-CANON-JSON-CONSOLIDATION option C):
 # fails loudly on ANY byte-level divergence among canon::cjson, pl::canon,
-# and compute/envelope.py::canonical. u64-beyond-i64 is a KNOWN-PENDING
-# XIMPL-2 contract divergence (see ci/cjson-pin.py), not a failure.
+# and compute/envelope.py::canonical. XIMPL-2 (u64-beyond-i64) was CLOSED
+# by wave-34 canon alignment — the pin treats it as a hard failure now
+# (see ci/cjson-pin.py KNOWN_DIVERGENCES, currently empty).
 export TMPDIR="${TMPDIR:-$HOME/workspace/scratch/tmp}"
 python3 ~/workspace/proof-ledger/rs/ci/cjson-pin.py 2>&1 | tail -3
 # 2. indy-reads compiles + tests green

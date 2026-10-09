@@ -310,8 +310,12 @@ def main(argv: list[str] | None = None) -> int:
                     f.write(json.dumps({"record": i, "ops": ops},
                                        ensure_ascii=False) + "\n")
         atomic_write_json(args.out, doc)
+        # Hardened (wave-38): tail records without "hash" (or an empty
+        # ledger) leave ledger_hash None; the Rust oracle (pl project)
+        # prints an empty tip instead of crashing — match it.
+        tip = doc['_meta']['ledger_hash'] or ""
         print(f"built {args.out}: {len(records)} records, "
-              f"tip {doc['_meta']['ledger_hash'][:12]}")
+              f"tip {tip[:12]}")
         return 0
     if args.cmd == "check":
         res = check(args.ledger, args.out)

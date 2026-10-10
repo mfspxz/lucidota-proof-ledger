@@ -1,0 +1,39 @@
+{
+  "authority": {
+    "declared_valence": "candidate",
+    "granted_capabilities": [
+      "proof-ledger.projection:write"
+    ],
+    "mutation_class": "write",
+    "required_capability": null
+  },
+  "codon": "pg",
+  "contracts": [
+    {
+      "description": "Rebuild the ledger projection",
+      "input_schema": {
+        "properties": {
+          "since": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mutation_class": "write",
+      "op": "project",
+      "required_capability": "proof-ledger.projection:write"
+    }
+  ],
+  "description": "Projects ledger.jsonl into projection.json views.",
+  "name": "proof-ledger-projection",
+  "receipt_policy": {
+    "algorithm": "sha256",
+    "chain": true,
+    "content_addressed": true
+  },
+  "schema_version": "1",
+  "transports": [
+    "unix_socket"
+  ],
+  "version": "1.0.0"
+}

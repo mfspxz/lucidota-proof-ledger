@@ -1,0 +1,65 @@
+{
+  "authority": {
+    "declared_valence": "proven",
+    "granted_capabilities": [
+      "proof-ledger.pl-cli:write"
+    ],
+    "mutation_class": "read_only",
+    "required_capability": null
+  },
+  "codon": "pg",
+  "contracts": [
+    {
+      "description": "Wrap a claim in a receipt envelope",
+      "input_schema": {
+        "properties": {
+          "claim": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mutation_class": "write",
+      "op": "wrap",
+      "required_capability": "proof-ledger.pl-cli:write"
+    },
+    {
+      "description": "Verify a receipt envelope",
+      "input_schema": {
+        "properties": {
+          "receipt": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mutation_class": "read_only",
+      "op": "verify"
+    },
+    {
+      "description": "Verify a hash-chained receipt sequence",
+      "input_schema": {
+        "properties": {
+          "head": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mutation_class": "read_only",
+      "op": "verify_chain"
+    }
+  ],
+  "description": "pl binary (Rust, Tier-A substrate): wrap/verify envelopes and receipt chains.",
+  "name": "proof-ledger-pl-cli",
+  "receipt_policy": {
+    "algorithm": "sha256",
+    "chain": true,
+    "content_addressed": true
+  },
+  "schema_version": "1",
+  "transports": [
+    "unix_socket"
+  ],
+  "version": "1.0.0"
+}

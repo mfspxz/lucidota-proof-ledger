@@ -1,19 +1,31 @@
 {
   "authority": {
-    "declared_valence": "proven",
+    "declared_valence": "candidate",
     "granted_capabilities": [
-      "proof-ledger.pl-cli:write"
+      "proof-ledger.pl-cli:wrap"
     ],
-    "mutation_class": "read_only",
+    "mutation_class": "write",
     "required_capability": null
   },
-  "codon": "pg",
+  "codon": "pc",
   "contracts": [
     {
-      "description": "Wrap a claim in a receipt envelope",
+      "description": "Mint a lucidota-receipt/1 envelope (authority-signed via $PL_SIG_KEY)",
       "input_schema": {
         "properties": {
-          "claim": {
+          "actor": {
+            "type": "string"
+          },
+          "claim_id": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "string"
+          },
+          "prev": {
+            "type": "string"
+          },
+          "status": {
             "type": "string"
           }
         },
@@ -21,13 +33,13 @@
       },
       "mutation_class": "write",
       "op": "wrap",
-      "required_capability": "proof-ledger.pl-cli:write"
+      "required_capability": "proof-ledger.pl-cli:wrap"
     },
     {
-      "description": "Verify a receipt envelope",
+      "description": "Verify one envelope file (sig + integrity)",
       "input_schema": {
         "properties": {
-          "receipt": {
+          "file": {
             "type": "string"
           }
         },
@@ -37,10 +49,10 @@
       "op": "verify"
     },
     {
-      "description": "Verify a hash-chained receipt sequence",
+      "description": "Verify a JSONL chain of envelopes (linkage + sigs)",
       "input_schema": {
         "properties": {
-          "head": {
+          "file": {
             "type": "string"
           }
         },
@@ -50,7 +62,7 @@
       "op": "verify_chain"
     }
   ],
-  "description": "pl binary (Rust, Tier-A substrate): wrap/verify envelopes and receipt chains.",
+  "description": "pl binary (Rust Tier-A substrate) envelope CLI: wrap/verify/verify_chain. Glue facet; computation is Rust.",
   "name": "proof-ledger-pl-cli",
   "receipt_policy": {
     "algorithm": "sha256",

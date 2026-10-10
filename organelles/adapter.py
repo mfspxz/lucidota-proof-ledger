@@ -32,23 +32,52 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOCK_DEFAULT = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "organelle-host.sock")
 TIMEOUT_SECS = 600  # matches execution.json resource_envelope.wall_time_secs
 
-# (codon, op) -> (mode, entry). mode: py | sh | bin | delegate | py-template | dir
+# (codon, op) -> (mode, entry). Kept mechanical. No business logic.
+# kvenv: run [pl, "envelope", "op=<op>", "k=v", ...] — the binary's real CLI shape.
+# pysub: run [python3, <script>, <forced positional...>] for scripts whose CLI
+#        takes a subcommand (projection.py build|check).
 DISPATCH = {
-    ('pg', 'diff'): ('py', 'probes/ximpl_diff.py'),
-    ('pg', 'project'): ('py', 'projection.py'),
-    ('pg', 'verify'): ('bin', 'pl'),
-    ('pg', 'verify_chain'): ('bin', 'pl'),
-    ('pg', 'wrap'): ('bin', 'pl'),
+    ('pa', 'diff'): ('py', 'probes/ximpl_diff.py'),
+    ('pc', 'wrap'): ('kvenv', 'pl'),
+    ('pc', 'verify'): ('kvenv', 'pl'),
+    ('pc', 'verify_chain'): ('kvenv', 'pl'),
+    ('pj', 'build'): ('pysub', 'projection.py'),
+    ('pj', 'check'): ('pysub', 'projection.py'),
 }
+# op -> forced leading args (subcommand / op= selector / script subcommand)
+FORCED_ARGS = {
+    ('pc', 'wrap'): ['envelope', 'op=wrap'],
+    ('pc', 'verify'): ['envelope', 'op=verify'],
+    ('pc', 'verify_chain'): ['envelope', 'op=verify_chain'],
+    ('pj', 'build'): ['build'],
+    ('pj', 'check'): ['check'],
+}
+
+def _receipt_id(payload):
+    """Interim receipt id: sha256 of canonical output JSON, tagged
+    adapter-interim. The host replaces this with a chain receipt at
+    registration; until then every response is still content-addressed."""
+    import hashlib
+    canon = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return "adapter-interim:sha256:" + hashlib.sha256(canon).hexdigest()
 
 def kebab(k):
     return "--" + re.sub(r"_", "-", k)
 
-def build_argv(mode, entry, op_input):
-    if mode == "py-template":
-        entry = entry.format(**{k: str(v) for k, v in op_input.items()})
+def build_argv(mode, entry, op_input, key=None):
+    forced = FORCED_ARGS.get(key, []) if key else []
     target = os.path.normpath(os.path.join(REPO_ROOT, entry))
-    if mode in ("py", "py-template", "delegate"):
+    if mode == "kvenv":
+        # pl envelope CLI: k=v pairs, never --kebab flags
+        argv = [target, "envelope"] + ["op=%s" % key[1] if a.startswith("op=") else a for a in forced]
+        argv = [target] + forced
+        for k, val in op_input.items():
+            if val is None: continue
+            argv.append("%s=%s" % (k, val if isinstance(val, str) else json.dumps(val)))
+        return argv
+    if mode == "pysub":
+        argv = [sys.executable, target] + forced
+    elif mode in ("py", "py-template", "delegate"):
         argv = [sys.executable, target]
     elif mode == "sh":
         argv = ["bash", target]
@@ -57,55 +86,56 @@ def build_argv(mode, entry, op_input):
     else:
         raise ValueError("unrunnable mode: %s" % mode)
     for k, v in op_input.items():
-        if mode == "py-template" and ("{" + k + "}") in entry:
-            continue
         if isinstance(v, bool):
             if v: argv.append(kebab(k))
         elif isinstance(v, list):
-            for item in v:
-                argv += [kebab(k), str(item)]
+            for item in v: argv += [kebab(k), str(item)]
         elif isinstance(v, dict):
             argv += [kebab(k), json.dumps(v)]
-        elif v is None:
-            continue
-        else:
-            argv += [kebab(k), str(v)]
+        elif v is None: continue
+        else: argv += [kebab(k), str(v)]
     return argv
+
+def _resp(rid, ok, output=None, error=None):
+    """WireResponse-shaped reply: id/ok/output/error + interim receipt id."""
+    r = {"id": rid, "ok": ok, "output": output, "error": error,
+         "receipt": _receipt_id({"ok": ok, "output": output, "error": error})}
+    return r
 
 def handle(req):
     rid = req.get("id")
     codon, op, op_input = req.get("codon"), req.get("op"), req.get("input") or {}
     if not isinstance(rid, int) or not codon or not op or not isinstance(op_input, dict):
-        return {"id": rid, "ok": False, "output": {"error": "malformed request"}}
+        return _resp(rid, False, error={"verdict": "rejected", "reason": "malformed request"})
     if op == "suspend":
-        return {"id": rid, "ok": True,
-                "output": {"checkpoint": "ephemeral",
-                           "note": "in-flight op drained; adapter state is ephemeral"}}
+        return _resp(rid, True,
+                     output={"checkpoint": "ephemeral",
+                             "note": "in-flight op drained; adapter state is ephemeral"})
     if op == "kill":
-        return {"id": rid, "ok": True,
-                "output": {"final": True, "note": "final receipt; adapter exiting"}}
+        return _resp(rid, True,
+                     output={"final": True, "note": "final receipt; adapter exiting"})
     key = (codon, op)
     if key not in DISPATCH:
-        return {"id": rid, "ok": False, "output": {"error": "unknown op %s/%s" % (codon, op)}}
+        return _resp(rid, False, error={"verdict": "rejected",
+                                       "reason": "unknown op %s/%s" % (codon, op)})
     mode, entry = DISPATCH[key]
-    if mode == "dir":
-        return {"id": rid, "ok": False,
-                "output": {"error": "dir-mode unit: no single entrypoint; invoke via the repo harness",
-                           "unit_dir": entry}}
     try:
-        argv = build_argv(mode, entry, op_input)
+        argv = build_argv(mode, entry, op_input, key)
     except Exception as e:
-        return {"id": rid, "ok": False, "output": {"error": "argv build failed: %s" % e}}
+        return _resp(rid, False, error={"verdict": "rejected", "reason": "argv build failed: %s" % e})
     try:
         p = subprocess.run(argv, capture_output=True, text=True,
                            timeout=TIMEOUT_SECS, cwd=REPO_ROOT)
         out = {"stdout": p.stdout[-8000:], "stderr": p.stderr[-4000:], "exit_code": p.returncode}
-        return {"id": rid, "ok": p.returncode == 0, "output": out}
+        if p.returncode == 0:
+            return _resp(rid, True, output=out)
+        return _resp(rid, False, error={"verdict": "failed",
+                                       "reason": "entrypoint exit %d" % p.returncode}, output=out)
     except subprocess.TimeoutExpired:
-        return {"id": rid, "ok": False,
-                "output": {"error": "timeout after %ss (suspend-first: host retries)" % TIMEOUT_SECS}}
+        return _resp(rid, False, error={"verdict": "timeout",
+                                       "reason": "timeout after %ss (suspend-first: host retries)" % TIMEOUT_SECS})
     except Exception as e:
-        return {"id": rid, "ok": False, "output": {"error": "spawn failed: %s" % e}}
+        return _resp(rid, False, error={"verdict": "error", "reason": "spawn failed: %s" % e})
 
 def serve(sock_path):
     if os.path.exists(sock_path):
@@ -137,7 +167,7 @@ def serve(sock_path):
                     except Exception as e:
                         resp = {"id": None, "ok": False, "output": {"error": "bad json: %s" % e}}
                     conn.sendall((json.dumps(resp) + "\n").encode())
-                    if resp.get("output", {}).get("final"):
+                    if (resp.get("output") or {}).get("final"):
                         shutdown["flag"] = True
                         break
                 if shutdown["flag"]: break

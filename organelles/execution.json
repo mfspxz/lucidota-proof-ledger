@@ -33,7 +33,7 @@
     "policy": "subprocess-only"
   },
   "repo": "proof-ledger",
-  "repo_head": "cf2fe76c87b9ef3bc2998a6cd09ad1b659fe1c4f",
+  "repo_head": "e951737f5e1f14d1ac4cc86c524575513ab18e44",
   "resource_envelope": {
     "cpu_cores": 2,
     "io_mb": 512,
@@ -46,5 +46,20 @@
     "note": "capability names only in manifests; secret values never in env, logs, receipts, or manifests",
     "policy": "vault-ref-only"
   },
-  "tier": "B"
+  "tier": "B",
+  "units": {
+    "proof-ledger-parity": {
+      "codon": "pa",
+      "wall_time_secs": 600
+    },
+    "proof-ledger-pl-cli": {
+      "codon": "pc",
+      "note": "glue facet over the Tier-A pl binary (rs/); wrap is authority-gated via $PL_SIG_KEY",
+      "wall_time_secs": 120
+    },
+    "proof-ledger-projection": {
+      "codon": "pj",
+      "wall_time_secs": 300
+    }
+  }
 }

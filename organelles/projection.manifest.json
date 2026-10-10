@@ -1,30 +1,46 @@
 {
   "authority": {
     "declared_valence": "candidate",
-    "granted_capabilities": [
-      "proof-ledger.projection:write"
-    ],
-    "mutation_class": "write",
+    "granted_capabilities": [],
+    "mutation_class": "read_only",
     "required_capability": null
   },
-  "codon": "pg",
+  "codon": "pj",
   "contracts": [
     {
-      "description": "Rebuild the ledger projection",
+      "description": "Replay ledger.jsonl -> projection.json (derives + applies JSON Patch per record)",
       "input_schema": {
         "properties": {
-          "since": {
+          "ledger": {
+            "type": "string"
+          },
+          "out": {
             "type": "string"
           }
         },
         "type": "object"
       },
-      "mutation_class": "write",
-      "op": "project",
-      "required_capability": "proof-ledger.projection:write"
+      "mutation_class": "read_only",
+      "op": "build"
+    },
+    {
+      "description": "Check projection freshness: 0 current / 3 stale",
+      "input_schema": {
+        "properties": {
+          "ledger": {
+            "type": "string"
+          },
+          "out": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mutation_class": "read_only",
+      "op": "check"
     }
   ],
-  "description": "Projects ledger.jsonl into projection.json views.",
+  "description": "RFC 6902 operational state projection of ledger.jsonl into projection.json.",
   "name": "proof-ledger-projection",
   "receipt_policy": {
     "algorithm": "sha256",

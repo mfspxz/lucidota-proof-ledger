@@ -5,23 +5,19 @@
     "mutation_class": "read_only",
     "required_capability": null
   },
-  "codon": "pg",
+  "codon": "pa",
   "contracts": [
     {
-      "description": "Diff py and rs implementation outputs",
+      "description": "Run the ximpl differential over fixtures/ximpl-vectors (exit 0 always; divergences reported)",
       "input_schema": {
-        "properties": {
-          "fixture": {
-            "type": "string"
-          }
-        },
+        "properties": {},
         "type": "object"
       },
       "mutation_class": "read_only",
       "op": "diff"
     }
   ],
-  "description": "Cross-implementation parity diff (py vs rs).",
+  "description": "XIMPL cross-implementation parity diff (Rust pl::canon vs Python ports).",
   "name": "proof-ledger-parity",
   "receipt_policy": {
     "algorithm": "sha256",

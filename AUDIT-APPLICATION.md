@@ -101,9 +101,8 @@ anomaly found (stale test count) was measured, not oral.
   suite; labeled not-run, not green).
 
 ## Commits
-- (this pass) proof-ledger: R-7 stale-assertion fix in
-  rs/tests/projection.rs + AUDIT-APPLICATION.md (+ rs/
-  AUDIT-APPLICATION.md) — hash on commit.
+- 016150e — R-7 stale-assertion fix in rs/tests/projection.rs +
+  AUDIT-APPLICATION.md x2 (this pass).
 
 ## Wont-fix list
 - (none)

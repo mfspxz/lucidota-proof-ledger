@@ -2,7 +2,7 @@
   "authority": {
     "declared_valence": "candidate",
     "granted_capabilities": [
-      "proof-ledger.pl-cli:wrap"
+      "proof-ledger.pl-cli.wrap"
     ],
     "mutation_class": "write",
     "required_capability": null
@@ -33,7 +33,7 @@
       },
       "mutation_class": "write",
       "op": "wrap",
-      "required_capability": "proof-ledger.pl-cli:wrap"
+      "required_capability": "proof-ledger.pl-cli.wrap"
     },
     {
       "description": "Verify one envelope file (sig + integrity)",

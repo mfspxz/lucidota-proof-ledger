@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """RFC 6902 operational state projection of the proof ledger.
 
+!!! DEPRECATED (rust-audit 2026-10-10) !!!
+Superseded by `pl project` (Rust, proof-ledger/rs/src/projection.rs) —
+byte-identical output proven by differential test (parity-ledger: 6 records
+covering claim/assertion/verification/orphan-stub/late-claim-merge/unknown-kind).
+This file is ARCHIVED, not deleted: it still runs, but new work must use the
+Rust implementation. See RUST-AUDIT.md (~/workspace/rust-audit/).
+
 Replays ledger.jsonl into a compact state document by deriving JSON Patch
 (RFC 6902) operations from each record and applying them in order.
 

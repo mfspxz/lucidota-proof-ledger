@@ -1,3 +1,5 @@
+[Active R&D Lab] — no CI runs on record; active development, expect rough edges.
+
 # Proof ledger
 
 Machine-readable implemented / deployed / behaviorally-proven states.

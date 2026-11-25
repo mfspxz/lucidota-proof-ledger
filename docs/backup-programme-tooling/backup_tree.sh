@@ -2,6 +2,10 @@
 # backup_tree.sh <slug> <abspath> [extra tar excludes...]
 # Tar (excl target/node_modules + extras) -> gzip -1 -> sha256 -> split 90MiB ->
 # upload each part to Drive folder -> verify all parts by folder listing -> delete staging.
+# Target roles (BKX-105): the R2-role decision table in DATA-MAP-2026-11-23.md
+# ("BKX-103..111 notes (2026-11-25, queue-accel w45-46)" section) assigns every tree
+# class a primary + secondary target; this driver is the Drive-primary leg for
+# queue trees and DB snapshots, R2 (rclone-cold.sh) is their secondary.
 set -u
 SLUG="$1"; SRC="$2"; shift 2
 FOLDER=1I8HfQhF9piDl3fS0ZRqzV-EiAMnsoG4f

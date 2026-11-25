@@ -10,7 +10,7 @@ mkdir -p "$STAGE"
 LOG="$STAGE/$SLUG.log"
 # one-tree-at-a-time invariant (BKX-117): single-instance flock, auto-released on exit/kill
 exec 9>"$STAGE/.backup_tree.lock"
-if ! flock -n 9; then echo "LOCKED: another backup_tree.sh instance is running (lock $STAGE/.backup_tree.lock)" | tee -a "$LOG"; exit 5; fi
+if ! flock -n 9; then echo "LOCKED: another backup_tree.sh instance is running (lock $STAGE/.backup_tree.lock)" | tee -a "$LOG"; exit 6; fi
 echo "lock acquired pid=$$ $(date -u +%FT%TZ)" >> "$LOG"
 NAME="data-$SLUG.tar.gz"
 echo "=== $SLUG start $(date -u +%FT%TZ) src=$SRC" >> "$LOG"

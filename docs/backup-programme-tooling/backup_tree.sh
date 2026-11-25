@@ -1,0 +1,82 @@
+#!/bin/bash
+# backup_tree.sh <slug> <abspath> [extra tar excludes...]
+# Tar (excl target/node_modules + extras) -> gzip -1 -> sha256 -> split 90MiB ->
+# upload each part to Drive folder -> verify all parts by folder listing -> delete staging.
+set -u
+SLUG="$1"; SRC="$2"; shift 2
+FOLDER=1I8HfQhF9piDl3fS0ZRqzV-EiAMnsoG4f
+STAGE=~/workspace/full-send/.tmp/data-backup
+mkdir -p "$STAGE"
+LOG="$STAGE/$SLUG.log"
+# one-tree-at-a-time invariant (BKX-117): single-instance flock, auto-released on exit/kill
+exec 9>"$STAGE/.backup_tree.lock"
+if ! flock -n 9; then echo "LOCKED: another backup_tree.sh instance is running (lock $STAGE/.backup_tree.lock)" | tee -a "$LOG"; exit 5; fi
+echo "lock acquired pid=$$ $(date -u +%FT%TZ)" >> "$LOG"
+NAME="data-$SLUG.tar.gz"
+echo "=== $SLUG start $(date -u +%FT%TZ) src=$SRC" >> "$LOG"
+FREE_BEFORE=$(df -B1 /home/hatch | tail -1 | awk '{print $4}')
+AVAIL_MB=$(free -m | awk '/^Mem:/{print $7}')
+echo "free_before=$FREE_BEFORE ram_avail_mb=$AVAIL_MB" >> "$LOG"
+if [ "$FREE_BEFORE" -lt 21474836480 ]; then echo "ABORT disk guard: free < 20G" >> "$LOG"; echo "ABORT-DISK"; exit 2; fi
+if [ "$AVAIL_MB" -lt 800 ]; then echo "ABORT ram gate" >> "$LOG"; echo "ABORT-RAM"; exit 2; fi
+rm -f "$STAGE/$SLUG".part-*
+PARENT=$(dirname "$SRC"); BASE=$(basename "$SRC")
+tar --exclude='target' --exclude='node_modules' "$@" -cf - -C "$PARENT" "$BASE" 2>>"$LOG" \
+  | gzip -1 \
+  | tee >(sha256sum | awk '{print $1}' > "$STAGE/$SLUG.sha") \
+  | split -b 94371840 -d -a 3 - "$STAGE/$SLUG.part-"
+TAR_RC=${PIPESTATUS[0]}
+sleep 1
+SHA=$(cat "$STAGE/$SLUG.sha" 2>/dev/null)
+PARTS=$(ls "$STAGE/$SLUG".part-* 2>/dev/null)
+NPARTS=$(echo "$PARTS" | grep -c .)
+TOTAL=$(du -s -B1 "$STAGE" | cut -f1)
+echo "tar_rc=$TAR_RC sha=$SHA parts=$NPARTS" >> "$LOG"
+if [ "$TAR_RC" -ne 0 ] || [ "$NPARTS" -eq 0 ]; then echo "TAR-FAILED rc=$TAR_RC" >> "$LOG"; echo "TAR-FAILED"; exit 3; fi
+# upload parts sequentially
+UPLOADED_OK=0
+for p in $PARTS; do
+  pn=$(basename "$p")
+  dname="$NAME.part-${pn##*part-}"
+  out=$(/opt/hatch/bin/hatch_gws_cli drive +upload "$p" --parent "$FOLDER" --name "$dname" 2>&1)
+  echo "upload $dname -> $out" >> "$LOG"
+  UPLOADED_OK=$((UPLOADED_OK+1))
+done
+# verify by listing
+/opt/hatch/bin/hatch_gws_cli drive files list --params "{\"q\":\"'$FOLDER' in parents and trashed=false\",\"pageSize\":1000,\"fields\":\"files(id,name,size)\"}" > "$STAGE/$SLUG.listing.json" 2>>"$LOG"
+python3 - "$SLUG" "$NAME" "$STAGE" <<'PYEOF' >> "$LOG"
+import json, os, sys
+slug, name, stage = sys.argv[1], sys.argv[2], sys.argv[3]
+listing = json.load(open(f"{stage}/{slug}.listing.json"))
+files = {f["name"]: f for f in listing.get("files", [])}
+ok, bad = [], []
+for pn in sorted(os.listdir(stage)):
+    if pn.startswith(slug + ".part-"):
+        dname = f"{name}.part-{pn.split('part-')[1]}"
+        local = os.path.getsize(os.path.join(stage, pn))
+        f = files.get(dname)
+        if f and int(f.get("size", -1)) == local:
+            ok.append((dname, f["id"], local))
+        else:
+            bad.append((dname, local, f.get("size") if f else None))
+print(f"VERIFY ok={len(ok)} bad={len(bad)}")
+for dname, fid, sz in ok:
+    print(f"PART {dname} id={fid} size={sz}")
+for dname, local, remote in bad:
+    print(f"BAD {dname} local={local} remote={remote}")
+with open(f"{stage}/{slug}.verify", "w") as fh:
+    fh.write(f"ok={len(ok)} bad={len(bad)}\n")
+    for dname, fid, sz in ok:
+        fh.write(f"{dname}\t{fid}\t{sz}\n")
+sys.exit(0 if not bad else 4)
+PYEOF
+VRC=$?
+FREE_AFTER=$(df -B1 /home/hatch | tail -1 | awk '{print $4}')
+echo "verify_rc=$VRC free_after=$FREE_AFTER" >> "$LOG"
+if [ "$VRC" -eq 0 ]; then
+  rm -f "$STAGE/$SLUG".part-*
+  echo "VERIFIED $SLUG sha=$SHA parts=$NPARTS free_before=$FREE_BEFORE free_after=$FREE_AFTER"
+else
+  echo "PARTIAL $SLUG sha=$SHA verify_rc=$VRC (staging kept)" >> "$LOG"
+  echo "PARTIAL $SLUG verify_rc=$VRC"
+fi

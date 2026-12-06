@@ -2,20 +2,12 @@
 # backup_tree.sh <slug> <abspath> [extra tar excludes...]
 # Tar (excl target/node_modules + extras) -> gzip -1 -> sha256 -> split 90MiB ->
 # upload each part to Drive folder -> verify all parts by folder listing -> delete staging.
-# Target roles (BKX-105): the R2-role decision table in DATA-MAP-2026-11-23.md
-# ("BKX-103..111 notes (2026-11-25, queue-accel w45-46)" section) assigns every tree
-# class a primary + secondary target; this driver is the Drive-primary leg for
-# queue trees and DB snapshots, R2 (rclone-cold.sh) is their secondary.
 set -u
 SLUG="$1"; SRC="$2"; shift 2
 FOLDER=1I8HfQhF9piDl3fS0ZRqzV-EiAMnsoG4f
 STAGE=~/workspace/full-send/.tmp/data-backup
 mkdir -p "$STAGE"
 LOG="$STAGE/$SLUG.log"
-# one-tree-at-a-time invariant (BKX-117): single-instance flock, auto-released on exit/kill
-exec 9>"$STAGE/.backup_tree.lock"
-if ! flock -n 9; then echo "LOCKED: another backup_tree.sh instance is running (lock $STAGE/.backup_tree.lock)" | tee -a "$LOG"; exit 6; fi
-echo "lock acquired pid=$$ $(date -u +%FT%TZ)" >> "$LOG"
 NAME="data-$SLUG.tar.gz"
 echo "=== $SLUG start $(date -u +%FT%TZ) src=$SRC" >> "$LOG"
 FREE_BEFORE=$(df -B1 /home/hatch | tail -1 | awk '{print $4}')
@@ -23,73 +15,82 @@ AVAIL_MB=$(free -m | awk '/^Mem:/{print $7}')
 echo "free_before=$FREE_BEFORE ram_avail_mb=$AVAIL_MB" >> "$LOG"
 if [ "$FREE_BEFORE" -lt 21474836480 ]; then echo "ABORT disk guard: free < 20G" >> "$LOG"; echo "ABORT-DISK"; exit 2; fi
 if [ "$AVAIL_MB" -lt 800 ]; then echo "ABORT ram gate" >> "$LOG"; echo "ABORT-RAM"; exit 2; fi
-# BKX-107 resume: if a previous interrupted run left staging parts + sha, reuse them
-# verbatim (re-tarring would change the gzip header and invalidate already-uploaded
-# parts). Resume state = $SLUG.part-* + $SLUG.sha + UPLOAD-OK lines in $LOG.
-RESUME=0
-if ls "$STAGE/$SLUG".part-* >/dev/null 2>&1 && [ -s "$STAGE/$SLUG.sha" ]; then
-  RESUME=1
-  TAR_RC=0
-  echo "RESUME staging found: reusing existing parts + sha (no re-tar)" >> "$LOG"
-else
-  rm -f "$STAGE/$SLUG".part-*
-  PARENT=$(dirname "$SRC"); BASE=$(basename "$SRC")
-  tar --exclude='target' --exclude='node_modules' "$@" -cf - -C "$PARENT" "$BASE" 2>>"$LOG" \
-    | gzip -1 \
-    | tee >(sha256sum | awk '{print $1}' > "$STAGE/$SLUG.sha") \
-    | split -b 94371840 -d -a 3 - "$STAGE/$SLUG.part-"
-  TAR_RC=${PIPESTATUS[0]}
-  sleep 1
-fi
+rm -f "$STAGE/$SLUG".part-*
+PARENT=$(dirname "$SRC"); BASE=$(basename "$SRC")
+tar --exclude='target' --exclude='node_modules' "$@" -cf - -C "$PARENT" "$BASE" 2>>"$LOG" \
+  | gzip -1 \
+  | tee >(sha256sum | awk '{print $1}' > "$STAGE/$SLUG.sha") \
+  | split -b 94371840 -d -a 3 - "$STAGE/$SLUG.part-"
+TAR_RC=${PIPESTATUS[0]}
+sleep 1
 SHA=$(cat "$STAGE/$SLUG.sha" 2>/dev/null)
+
+# --- stall watchdog (BKX-106, 2026-11-24) ---
+# State: $STAGE/$SLUG.watchdog (last_part_epoch, last_part_name, alerted 0/1).
+# A background loop checks every 60s (BACKUP_WATCHDOG_POLL overrides for drills);
+# if no part lands for BACKUP_STALL_SECONDS (default 1800 = 30 min) it appends ONE
+# ledger alert naming the tree + last completed part via the standard ledger.py path.
+# When a new part lands after an alert, the driver clears the alert state and
+# appends a ledger clear entry. BACKUP_PAUSE_FILE (drill/ops hook): while the
+# named file exists, the driver waits before the next upload.
+STALL_SECONDS="${BACKUP_STALL_SECONDS:-1800}"
+POLL="${BACKUP_WATCHDOG_POLL:-60}"
+WSTATE="$STAGE/$SLUG.watchdog"
+ledger_append() { python3 ~/ledger/ledger.py "{\"ts\": \"$(date -u +%FT%T.%6NZ)\", \"actor\": \"backup_tree.sh\", \"type\": \"backup-watchdog\", \"access\": \"private\", \"summary\": \"$1\", \"detail\": \"$2\"}" >> "$LOG" 2>&1; }
+echo "$(date +%s) none 0" > "$WSTATE"
+( while :; do sleep "$POLL"; [ -f "$WSTATE" ] || exit 0
+    read -r last_epoch last_part alerted < "$WSTATE" || exit 0
+    now=$(date +%s)
+    if [ "$alerted" = "0" ] && [ $((now - last_epoch)) -ge "$STALL_SECONDS" ]; then
+      echo "$(date +%s) $last_part 1" > "$WSTATE.alerted"; mv "$WSTATE.alerted" "$WSTATE"
+      ledger_append "STALL ALERT tree=$SLUG last_part=$last_part" "backup_tree.sh watchdog: no part landed for ${STALL_SECONDS}s on tree $SLUG; last completed part: $last_part"
+      echo "watchdog ALERT slug=$SLUG last_part=$last_part at $(date -u +%FT%TZ)" >> "$LOG"
+    fi
+  done ) &
+WPID=$!
+trap 'kill $WPID 2>/dev/null; rm -f "$WSTATE"' EXIT
+
 PARTS=$(ls "$STAGE/$SLUG".part-* 2>/dev/null)
 NPARTS=$(echo "$PARTS" | grep -c .)
 TOTAL=$(du -s -B1 "$STAGE" | cut -f1)
 echo "tar_rc=$TAR_RC sha=$SHA parts=$NPARTS" >> "$LOG"
 if [ "$TAR_RC" -ne 0 ] || [ "$NPARTS" -eq 0 ]; then echo "TAR-FAILED rc=$TAR_RC" >> "$LOG"; echo "TAR-FAILED"; exit 3; fi
-# upload parts sequentially, per-part retry with exponential backoff (BKX-109).
-# A part counts as uploaded ONLY on a zero exit from the upload command (the
-# as-found loop counted every attempt as OK — defect fixed here). On resume,
-# parts with an UPLOAD-OK line in $LOG are skipped and the count continues
-# from the recorded position (BKX-107).
-# Test hook: BACKUP_UPLOAD_CMD overrides the upload command (invoked as
-# "$BACKUP_UPLOAD_CMD <partfile> <folder> <dname>"); default is the Drive CLI.
-# Knobs: BACKUP_UPLOAD_RETRIES (default 3), BACKUP_RETRY_BACKOFF_S (default 5, doubling).
-MAX_RETRIES="${BACKUP_UPLOAD_RETRIES:-3}"
-BACKOFF_S="${BACKUP_RETRY_BACKOFF_S:-5}"
-UPLOAD_CMD="${BACKUP_UPLOAD_CMD:-/opt/hatch/bin/hatch_gws_cli}"
+# upload parts sequentially
 UPLOADED_OK=0
-SKIPPED_OK=0
 for p in $PARTS; do
   pn=$(basename "$p")
   dname="$NAME.part-${pn##*part-}"
-  if grep -q "^UPLOAD-OK $dname " "$LOG"; then
-    echo "resume-skip $dname (UPLOAD-OK already in log)" >> "$LOG"
-    SKIPPED_OK=$((SKIPPED_OK+1)); UPLOADED_OK=$((UPLOADED_OK+1)); continue
-  fi
-  attempt=0; delay="$BACKOFF_S"; ok=0
-  while [ "$attempt" -le "$MAX_RETRIES" ]; do
-    if [ -n "${BACKUP_UPLOAD_CMD:-}" ]; then
-      out=$("$UPLOAD_CMD" "$p" "$FOLDER" "$dname" 2>&1); urc=$?
-    else
-      out=$("$UPLOAD_CMD" drive +upload "$p" --parent "$FOLDER" --name "$dname" 2>&1); urc=$?
-    fi
-    if [ "$urc" -eq 0 ]; then ok=1; break; fi
-    echo "retry $dname attempt=$attempt rc=$urc -> $out" >> "$LOG"
-    attempt=$((attempt+1))
-    if [ "$attempt" -le "$MAX_RETRIES" ]; then sleep "$delay"; delay=$((delay*2)); fi
-  done
-  if [ "$ok" -ne 1 ]; then
-    echo "PART-FAILED $dname retries=$MAX_RETRIES (staging kept for resume)" >> "$LOG"
-    echo "PART-FAILED $dname"; exit 5
-  fi
-  echo "UPLOAD-OK $dname retries=$attempt" >> "$LOG"
+  if [ -n "${BACKUP_PAUSE_FILE:-}" ]; then while [ -f "$BACKUP_PAUSE_FILE" ]; do sleep 2; done; fi
+  out=$(/opt/hatch/bin/hatch_gws_cli drive +upload "$p" --parent "$FOLDER" --name "$dname" 2>&1)
   echo "upload $dname -> $out" >> "$LOG"
   UPLOADED_OK=$((UPLOADED_OK+1))
+  read -r _lp_epoch _lp_part _lp_alerted < "$WSTATE" 2>/dev/null || _lp_alerted=0
+  echo "$(date +%s) $dname 0" > "$WSTATE"
+  if [ "${_lp_alerted:-0}" = "1" ]; then ledger_append "STALL CLEARED tree=$SLUG part=$dname" "backup_tree.sh watchdog: uploads resumed on tree $SLUG; part $dname landed, alert state cleared"; echo "watchdog CLEARED slug=$SLUG part=$dname" >> "$LOG"; fi
 done
-echo "upload summary: ok=$UPLOADED_OK resume_skipped=$SKIPPED_OK parts=$NPARTS" >> "$LOG"
-# verify by listing
-/opt/hatch/bin/hatch_gws_cli drive files list --params "{\"q\":\"'$FOLDER' in parents and trashed=false\",\"pageSize\":1000,\"fields\":\"files(id,name,size)\"}" > "$STAGE/$SLUG.listing.json" 2>>"$LOG"
+# verify by listing -- paginated (defect ledger 20263: a single pageSize=1000
+# listing silently truncates at 1000 files, so parts beyond page 1 verified as
+# missing). Follow nextPageToken until exhausted; merge all pages into the
+# single {files:[...]} document the verifier below consumes.
+rm -f "$STAGE/$SLUG".listing.page-*.json
+PAGE_TOKEN=""; PAGE_N=0
+while :; do
+  PAGE_N=$((PAGE_N+1))
+  TOKEN_PARAM=""
+  if [ -n "$PAGE_TOKEN" ]; then TOKEN_PARAM=",\"pageToken\":\"$PAGE_TOKEN\""; fi
+  /opt/hatch/bin/hatch_gws_cli drive files list --params "{\"q\":\"'$FOLDER' in parents and trashed=false\",\"pageSize\":1000,\"fields\":\"files(id,name,size),nextPageToken\"$TOKEN_PARAM}" > "$STAGE/$SLUG.listing.page-$PAGE_N.json" 2>>"$LOG"
+  PAGE_TOKEN=$(python3 -c "import json,sys; print(json.load(open('$STAGE/$SLUG.listing.page-$PAGE_N.json')).get('nextPageToken',''))" 2>/dev/null)
+  [ -n "$PAGE_TOKEN" ] || break
+done
+python3 - "$STAGE" "$SLUG" "$PAGE_N" <<'PYEOF' >> "$LOG"
+import json, sys
+stage, slug, npages = sys.argv[1], sys.argv[2], int(sys.argv[3])
+files = []
+for i in range(1, npages + 1):
+    files.extend(json.load(open(f"{stage}/{slug}.listing.page-{i}.json")).get("files", []))
+json.dump({"files": files}, open(f"{stage}/{slug}.listing.json", "w"))
+print(f"LISTING merged {npages} page(s): {len(files)} files")
+PYEOF
 python3 - "$SLUG" "$NAME" "$STAGE" <<'PYEOF' >> "$LOG"
 import json, os, sys
 slug, name, stage = sys.argv[1], sys.argv[2], sys.argv[3]

@@ -1,0 +1,24 @@
+[
+ {
+  "owner": "mfspxz",
+  "repo": "lucidota-proof-ledger-rs",
+  "branch": "master",
+  "source_dir": "/home/hatch/workspace/proof-ledger/rs",
+  "commit_sha": "379615753f31f583eaeaaaae72ba90acfed3c472",
+  "paths": [
+   ".secrets-allowlist",
+   "Cargo.lock",
+   "Cargo.toml",
+   "src/canon.rs",
+   "src/ledger.rs",
+   "src/ledger.rs.sig",
+   "src/lib.rs",
+   "src/main.rs",
+   "src/organelle.rs",
+   "src/wsign.rs",
+   "src/wsign.rs.sig",
+   "tests/wsign_guard_stress.rs",
+   "tests/wsign_guard_stress.rs.sig"
+  ]
+ }
+]
